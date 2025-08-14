@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zodex Clock</title>
+<style>
+  :root{--bg:#0a0a0a;--panel:#121212;--accent:#7d2cff;--accent2:#5a1fd6;--text:#fff;--muted:#bbb;}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial;background:#000;color:var(--text)}
+  header{background:var(--accent);padding:14px 16px;font-weight:700;text-align:center}
+  .wrap{max-width:900px;margin:24px auto;padding:0 16px}
+  .tabs{display:flex;gap:8px;justify-content:center;margin-bottom:16px;flex-wrap:wrap}
+  .tab-btn{border:0;background:#1b1b1b;color:#fff;padding:10px 14px;border-radius:10px;cursor:pointer}
+  .tab-btn.active{background:var(--accent2)}
+  .panel{display:none;background:var(--panel);border:1px solid #222;padding:16px;border-radius:16px}
+  .panel.active{display:block}
+  .big{font-size:44px;letter-spacing:1px;text-align:center;margin:16px 0}
+  .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  button.primary{background:var(--accent);border:0;color:#fff;padding:10px 14px;border-radius:10px;cursor:pointer}
+  button.ghost{background:#1c1c1c;border:1px solid #2a2a2a;color:#fff;padding:10px 14px;border-radius:10px;cursor:pointer}
+  input,select{background:#0e0e0e;border:1px solid #2a2a2a;color:#fff;padding:10px;border-radius:10px}
+  ul{list-style:none;margin:12px 0 0;padding:0}
+  li{display:flex;align-items:center;justify-content:space-between;background:#0e0e0e;border:1px solid #222;padding:10px;border-radius:10px;margin:8px 0}
+  small{color:var(--muted)}
+</style>
+</head>
+<body>
+<header>Zodex Clock</header>
+<div class="wrap">
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="alarm">Alarm</button>
+    <button class="tab-btn" data-tab="timer">Timer</button>
+    <button class="tab-btn" data-tab="stopwatch">Stopwatch</button>
+  </div>
+
+  <!-- Alarm -->
+  <section id="alarm" class="panel active">
+    <div class="row" style="margin-bottom:10px">
+      <input type="time" id="alarmTime">
+      <button class="primary" id="addAlarm">Add Alarm</button>
+    </div>
+    <small>Alarms ring with a chime even if the tab is backgrounded (while open).</small>
+    <ul id="alarms"></ul>
+  </section>
+
+  <!-- Timer -->
+  <section id="timer" class="panel">
+    <div class="big" id="timerDisplay">00:00</div>
+    <div class="row">
+      <input type="number" id="tMin" min="0" placeholder="min" style="width:90px">
+      <input type="number" id="tSec" min="0" max="59" placeholder="sec" style="width:90px">
+      <button class="primary" id="timerStart">Start</button>
+      <button class="ghost" id="timerPause">Pause</button>
+      <button class="ghost" id="timerReset">Reset</button>
+    </div>
+  </section>
+
+  <!-- Stopwatch -->
+  <section id="stopwatch" class="panel">
+    <div class="big" id="swDisplay">00:00.00</div>
+    <div class="row">
+      <button class="primary" id="swStart">Start</button>
+      <button class="ghost" id="swLap">Lap</button>
+      <button class="ghost" id="swReset">Reset</button>
+    </div>
+    <ul id="laps"></ul>
+  </section>
+</div>
+
+<audio id="beep" preload="auto">
+  <!-- simple built-in beep -->
+  <source src="data:audio/wav;base64,UklGRmYAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABYAAAAA...">
+</audio>
+
+<script>
+  // Tabs
+  document.querySelectorAll('.tab-btn').forEach(b=>{
+    b.onclick=()=>{document.querySelectorAll('.tab-btn').forEach(x=>x.classList.remove('active'));
+      b.classList.add('active');
+      document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+      document.getElementById(b.dataset.tab).classList.add('active');
+    };
+  });
+
+  // ---- Alarm ----
+  const alarmsEl = document.getElementById('alarms');
+  const beep = document.getElementById('beep');
+  let alarms = JSON.parse(localStorage.getItem('zdx_alarms')||'[]');
+
+  function saveAlarms(){localStorage.setItem('zdx_alarms',JSON.stringify(alarms))}
+  function fmt(t){return t.toString().padStart(2,'0')}
+  function renderAlarms(){
+    alarmsEl.innerHTML='';
+    alarms.forEach((a,i)=>{
+      const li=document.createElement('li');
+      li.innerHTML=`<strong>${fmt(a.h)}:${fmt(a.m)}</strong><div>
+        <button class="ghost" data-i="${i}" data-act="toggle">${a.enabled?'On':'Off'}</button>
+        <button class="ghost" data-i="${i}" data-act="del">Delete</button></div>`;
+      alarmsEl.appendChild(li);
+    });
+  }
+  renderArmsOnce=false;
+  renderAlarms();
+
+  document.getElementById('addAlarm').onclick=()=>{
+    const v=document.getElementById('alarmTime').value;
+    if(!v) return;
+    const [h,m]=v.split(':').map(Number);
+    alarms.push({h,m,enabled:true});
+    saveAlarms(); renderAlarms();
+  };
+  alarmsEl.onclick=(e)=>{
+    const btn=e.target.closest('button'); if(!btn) return;
+    const i=+btn.dataset.i, act=btn.dataset.act;
+    if(act==='toggle'){alarms[i].enabled=!alarms[i].enabled}
+    if(act==='del'){alarms.splice(i,1)}
+    saveArmsOnce=false; saveAlarms(); renderAlarms();
+  };
+
+  setInterval(()=>{ // check each second
+    const d=new Date(); const h=d.getHours(), m=d.getMinutes(), s=d.getSeconds();
+    alarms.forEach(a=>{
+      if(a.enabled && a.h===h && a.m===m && s===0){
+        try{beep.currentTime=0;beep.play()}catch{}
+        alert(`⏰ Alarm ${fmt(a.h)}:${fmt(a.m)}`);
+      }
+    });
+  },1000);
+
+  // ---- Timer ----
+  const tDisp=document.getElementById('timerDisplay');
+  let tLeft=0,tInt=null;
+  function drawTimer(){const mm=Math.floor(tLeft/60), ss=tLeft%60; tDisp.textContent=`${fmt(mm)}:${fmt(ss)}`}
+  document.getElementById('timerStart').onclick=()=>{
+    const m=+document.getElementById('tMin').value||0;
+    const s=+document.getElementById('tSec').value||0;
+    if(tLeft<=0) tLeft=m*60+s;
+    if(tLeft<=0) return;
+    if(tInt) return;
+    tInt=setInterval(()=>{tLeft--; drawTimer();
+      if(tLeft<=0){clearInterval(tInt); tInt=null; try{beep.currentTime=0;beep.play()}catch{} alert('⏳ Time up!');}
+    },1000);
+    drawTimer();
+  };
+  document.getElementById('timerPause').onclick=()=>{clearInterval(tInt); tInt=null};
+  document.getElementById('timerReset').onclick=()=>{clearInterval(tInt); tInt=null; tLeft=0; drawTimer()};
+  drawTimer();
+
+  // ---- Stopwatch ----
+  const swDisp=document.getElementById('swDisplay'), lapsEl=document.getElementById('laps');
+  let swRunning=false, swStart=0, swAcc=0, swRAF=0;
+  function swDraw(){
+    const t = swAcc + (swRunning ? (performance.now()-swStart) : 0);
+    const ms=Math.floor(t%1000/10), s=Math.floor(t/1000)%60, m=Math.floor(t/60000)%60, h=Math.floor(t/3600000);
+    swDisp.textContent=`${fmt(h)}:${fmt(m)}:${fmt(s)}.${fmt(ms)}`;
+    if(swRunning) swRAF=requestAnimationFrame(swDraw);
+  }
+  swDraw();
+  document.getElementById('swStart').onclick=()=>{
+    if(!swRunning){swRunning=true; swStart=performance.now(); swDraw(); event.target.textContent='Pause'}
+    else{swRunning=false; swAcc+=performance.now()-swStart; cancelAnimationFrame(swRAF); event.target.textContent='Start'}
+  };
+  document.getElementById('swLap').onclick=()=>{
+    const li=document.createElement('li'); li.textContent=swDisp.textContent; lapsEl.prepend(li);
+  };
+  document.getElementById('swReset').onclick=()=>{
+    swRunning=false; swAcc=0; cancelAnimationFrame(swRAF); swDraw(); document.getElementById('swStart').textContent='Start'; lapsEl.innerHTML='';
+  };
+</script>
+</body>
+                                                </html>
